@@ -42,10 +42,25 @@ def split_metadata(metadata, seed=42):
         - Every input row belongs to exactly one split.
         - The split is reproducible.
     """
-    # TODO: Split the data using patient_id as the grouping variable.
+    # FINISHED: Split the data using patient_id as the grouping variable.
     # Hint: Consider sklearn.model_selection.StratifiedGroupKFold.
-    # TODO: Check patient overlap and class distributions.
-    raise NotImplementedError("TODO: implement a patient-level split")
+    # FINISHED: Check patient overlap and class distributions.
+    sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
+    train_idx, val_idx = next(sgkf.split(metadata, metadata["target"], groups=metadata["patient_id"]))
+    train = metadata.iloc[train_idx].reset_index(drop=True)
+    val = metadata.iloc[val_idx].reset_index(drop=True) #dus de val en train is randomised voor patienten, niet de letsels
+    #via stratified zal in de valset ongeveer 1/5 van de kwaadaardige letsels terecht komen
+    # Controles uit de docstring
+    overlap = set(train["patient_id"]) & set(val["patient_id"])
+    if overlap:
+        raise ValueError(f"{len(overlap)} patiënten zitten in beide splits")
+    for name, part in [("train", train), ("val", val)]:
+        if part["target"].nunique() < 2:
+            raise ValueError(f"{name} bevat niet beide klassen")
+    if len(train) + len(val) != len(metadata):
+        raise ValueError("Niet elke rij zit in precies één split")
+
+    return train, val
 
 def build_transforms(image_size=224, training=True):
     """Return a transform mapping an RGB PIL image to a tensor [3, H, W]."""
