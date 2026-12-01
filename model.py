@@ -4,13 +4,22 @@ from torch import nn
 
 
 class SkinLesionClassifier(nn.Module):
-    def __init__(self, model_name="edgenext_small", pretrained=False, dropout=0.2):
+    def __init__(self, model_name="tf_efficientnetv2_s.in21k_ft_in1k", pretrained=False, 
+                 dropout=0.2, freeze_backbone=False):
         super().__init__()
 
         self.backbone = timm.create_model(model_name, pretrained=pretrained, num_classes=0)
         self.head = nn.Sequential(nn.Dropout(p=dropout), nn.Linear(self.backbone.num_features, 1),)
 
-        
+        if freeze_backbone:
+            self.set_backbone_trainable(False)
+
+    def set_backbone_trainable(self, trainable):
+        """Freeze (False) or unfreeze (True) the weights of the backbone."""
+        for param in self.backbone.parameters():
+            param.requires_grad = trainable
+
+
     def forward(self, images):
         """Return raw logits.
 
