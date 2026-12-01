@@ -48,21 +48,31 @@ def predict(model, loader, device, use_tta=False):
     isic_ids = []
     probabilities = []
 
-    with torch.no_grad():  # zet bijhouden gradienten uit (sneller en minder geheugen)
+    dev_type = device.type if isinstance(device, torch.device) else str(device).split(":")[0]
+    use_amp = dev_type == "cuda"
+
+    with torch.no_grad(), torch.autocast(device_type=dev_type, enabled=use_amp):
         for batch in loader:
             images = batch["image"].to(device)
 
             if use_tta:
                 views = [
                     images,
-                    torch.flip(images, dims=[3]),     # horizontaal gespiegeld
-                    torch.flip(images, dims=[2]),     # verticaal gespiegeld
-                    torch.flip(images, dims=[2, 3]),  # beide richtingen gespiegeld
+                    torch.flip(images, dims=[3]),
+                    torch.flip(images, dims=[2]),
+                    torch.flip(images, dims=[2, 3]),
                 ]
-                probs = sum(torch.sigmoid(model(v)) for v in views) / len(views)
+                # Plak 4 tensors van shape [B, 3, H, W] aan elkaar tot [4*B, 3, H, W]
+                batch_views = torch.cat(views, dim=0)
+
+                # 1 forward pass in plaats van 4
+                logits = model(batch_views)
+
+                # Zet om naar kansen in float32, reshape naar [4, B] en neem het gemiddelde
+                probs = torch.sigmoid(logits.float()).view(len(views), -1).mean(dim=0)
             else:
                 logits = model(images)
-                probs = torch.sigmoid(logits)  # zet logits naar kans tss 0 en 1
+                probs = torch.sigmoid(logits.float())  # zet logits naar kans tss 0 en 1
 
             isic_ids.extend(batch["isic_id"])  # zet de isic_ids van de batch in de lijst
             probabilities.extend(probs.cpu().tolist())
