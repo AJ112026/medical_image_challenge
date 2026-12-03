@@ -15,12 +15,40 @@ from dataset import read_metadata, build_transforms, ISICDataset
 from model import SkinLesionClassifier, predict
 
 
+def make_train_loader(train, args, epoch):
+    pos = train[train["target"] == 1]
+    negatives = train[train["target"] == 0]
+    neg = negatives.sample(n=min(20 * len(pos), len(negatives)), random_state=args.seed + epoch) #je gaat dus in principe met de positieve en 20 keer zoveel negatieve trainen (die via steekproef worden gekozen)
+    #na x aantal rondes zal je alle negatieve in rekening hebbe, gebracht, dit is een epoch
+    subset = pd.concat([pos, neg])
+    dataset = ISICDataset(
+        subset,
+        Path(args.data_dir) / "train-image.hdf5",
+        build_transforms(args.image_size, training=True),
+        training=True,
+    )
+    return DataLoader(dataset, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers)
+
+
 def run_training(args):
-    """Build the training pipeline and save the best checkpoint."""
-    # TODO:
-    pass
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    data_dir = Path(args.data_dir)
 
+    meta = read_metadata(data_dir / "train-metadata.csv", training=True)
+    train, val = split_metadata(meta, seed=args.seed)
 
+    val_dataset = ISICDataset(
+        val,
+        data_dir / "train-image.hdf5",
+        build_transforms(args.image_size, training=False),
+        training=True,
+    )
+    val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
+
+    # tijdelijke test (wordt vervangen in deel B)
+    loader = make_train_loader(train, args, epoch=0)
+    batch = next(iter(loader))
+    print(len(loader.dataset), batch["image"].shape, batch["target"].mean())
 
 
 
