@@ -13,6 +13,9 @@ import torch
 from torch.utils.data import DataLoader
 from dataset import read_metadata, build_transforms, ISICDataset
 from model import SkinLesionClassifier, predict
+from metrics import partial_auc
+
+
 
 
 def make_train_loader(train, args, epoch):
@@ -49,7 +52,9 @@ def run_training(args):
     pos_weight = torch.tensor([5.0], device=device)
     criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-
+    best_pauc = -1.0
+    checkpoint = Path(args.checkpoint)
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
     for epoch in range(args.epochs):
         loader = make_train_loader(train, args, epoch)
         model.train()
@@ -68,7 +73,16 @@ def run_training(args):
             total_loss += loss.item() * len(targets)
 
         train_loss = total_loss / len(loader.dataset)
-        print(f"epoch {epoch + 1}/{args.epochs} | train loss {train_loss:.4f}")
+        _, val_probs = predict(model, val_loader, device, use_tta=False)
+        val_pauc = partial_auc(val["target"].to_numpy(), val_probs)
+        print(f"epoch {epoch + 1}/{args.epochs} | train loss {train_loss:.4f} | val pAUC {val_pauc:.4f}")
+
+        if val_pauc > best_pauc:
+            best_pauc = val_pauc
+            torch.save(model.state_dict(), checkpoint)
+            print("  -> beste model bewaard")
+
+    print(f"klaar, beste val pAUC {best_pauc:.4f}")
 
 
 
