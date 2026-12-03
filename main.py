@@ -44,13 +44,31 @@ def run_training(args):
         training=True,
     )
     val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
+    model = SkinLesionClassifier(pretrained=True).to(device)
 
-    # tijdelijke test (wordt vervangen in deel B)
-    loader = make_train_loader(train, args, epoch=0)
-    batch = next(iter(loader))
-    print(len(loader.dataset), batch["image"].shape, batch["target"].mean())
+    pos_weight = torch.tensor([5.0], device=device)
+    criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
 
+    for epoch in range(args.epochs):
+        loader = make_train_loader(train, args, epoch)
+        model.train()
+        total_loss = 0.0
 
+        for batch in loader:
+            images = batch["image"].to(device)
+            targets = batch["target"].to(device)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, targets)
+            loss.backward()
+            optimizer.step()
+
+            total_loss += loss.item() * len(targets)
+
+        train_loss = total_loss / len(loader.dataset)
+        print(f"epoch {epoch + 1}/{args.epochs} | train loss {train_loss:.4f}")
 
 
 
@@ -109,11 +127,11 @@ if __name__ == "__main__":
   parser.add_argument("--epochs", type=int, default=5)
   parser.add_argument("--batch-size", type=int, default=32)
   parser.add_argument("--image-size", type=int, default=224)
-  parser.add_argument("--lr", type=float, default=1e-3)
   parser.add_argument("--seed", type=int, default=42)
   parser.add_argument("--num-workers", type=int, default=0)
-
+  parser.add_argument("--lr", type=float, default=1e-4)
   args = parser.parse_args()
+
 
   if args.mode == "train":
       run_training(args)
