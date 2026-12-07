@@ -21,8 +21,7 @@ from metrics import partial_auc
 def make_train_loader(train, args, epoch):
     pos = train[train["target"] == 1]
     negatives = train[train["target"] == 0]
-    neg = negatives.sample(n=min(20 * len(pos), len(negatives)), random_state=args.seed + epoch) #je gaat dus in principe met de positieve en 20 keer zoveel negatieve trainen (die via steekproef worden gekozen)
-    #na x aantal rondes zal je alle negatieve in rekening hebbe, gebracht, dit is een epoch
+    neg = negatives.sample(n=min(args.neg_ratio * len(pos), len(negatives)), random_state=args.seed + epoch)    #na x aantal rondes zal je alle negatieve in rekening hebbe, gebracht, dit is een epoch
     subset = pd.concat([pos, neg])
     dataset = ISICDataset(
         subset,
@@ -49,7 +48,7 @@ def run_training(args):
     val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
     model = SkinLesionClassifier(pretrained=True).to(device)
 
-    pos_weight = torch.tensor([5.0], device=device)
+    pos_weight = torch.tensor([args.pos_weight], device=device)
     criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     best_pauc = -1.0
@@ -144,6 +143,10 @@ if __name__ == "__main__":
   parser.add_argument("--seed", type=int, default=42)
   parser.add_argument("--num-workers", type=int, default=0)
   parser.add_argument("--lr", type=float, default=1e-4)
+  parser.add_argument("--neg-ratio", type=int, default=20)
+  parser.add_argument("--pos-weight", type=float, default=5.0)
+
+
   args = parser.parse_args()
 
 
