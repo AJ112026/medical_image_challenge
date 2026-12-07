@@ -13,16 +13,76 @@ import torch
 from torch.utils.data import DataLoader
 from dataset import read_metadata, build_transforms, ISICDataset
 from model import SkinLesionClassifier, predict
+from metrics import partial_auc
+
+
+
+
+def make_train_loader(train, args, epoch):
+    pos = train[train["target"] == 1]
+    negatives = train[train["target"] == 0]
+    neg = negatives.sample(n=min(20 * len(pos), len(negatives)), random_state=args.seed + epoch) #je gaat dus in principe met de positieve en 20 keer zoveel negatieve trainen (die via steekproef worden gekozen)
+    #na x aantal rondes zal je alle negatieve in rekening hebbe, gebracht, dit is een epoch
+    subset = pd.concat([pos, neg])
+    dataset = ISICDataset(
+        subset,
+        Path(args.data_dir) / "train-image.hdf5",
+        build_transforms(args.image_size, training=True),
+        training=True,
+    )
+    return DataLoader(dataset, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers)
 
 
 def run_training(args):
-    """Build the training pipeline and save the best checkpoint."""
-    # TODO:
-    pass
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    data_dir = Path(args.data_dir)
 
+    meta = read_metadata(data_dir / "train-metadata.csv", training=True)
+    train, val = split_metadata(meta, seed=args.seed)
 
+    val_dataset = ISICDataset(
+        val,
+        data_dir / "train-image.hdf5",
+        build_transforms(args.image_size, training=False),
+        training=True,
+    )
+    val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
+    model = SkinLesionClassifier(pretrained=True).to(device)
 
+    pos_weight = torch.tensor([5.0], device=device)
+    criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    best_pauc = -1.0
+    checkpoint = Path(args.checkpoint)
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    for epoch in range(args.epochs):
+        loader = make_train_loader(train, args, epoch)
+        model.train()
+        total_loss = 0.0
 
+        for batch in loader:
+            images = batch["image"].to(device)
+            targets = batch["target"].to(device)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, targets)
+            loss.backward()
+            optimizer.step()
+
+            total_loss += loss.item() * len(targets)
+
+        train_loss = total_loss / len(loader.dataset)
+        _, val_probs = predict(model, val_loader, device, use_tta=False)
+        val_pauc = partial_auc(val["target"].to_numpy(), val_probs)
+        print(f"epoch {epoch + 1}/{args.epochs} | train loss {train_loss:.4f} | val pAUC {val_pauc:.4f}")
+
+        if val_pauc > best_pauc:
+            best_pauc = val_pauc
+            torch.save(model.state_dict(), checkpoint)
+            print("  -> beste model bewaard")
+
+    print(f"klaar, beste val pAUC {best_pauc:.4f}")
 
 
 
@@ -81,11 +141,11 @@ if __name__ == "__main__":
   parser.add_argument("--epochs", type=int, default=5)
   parser.add_argument("--batch-size", type=int, default=32)
   parser.add_argument("--image-size", type=int, default=224)
-  parser.add_argument("--lr", type=float, default=1e-3)
   parser.add_argument("--seed", type=int, default=42)
   parser.add_argument("--num-workers", type=int, default=0)
-
+  parser.add_argument("--lr", type=float, default=1e-4)
   args = parser.parse_args()
+
 
   if args.mode == "train":
       run_training(args)
