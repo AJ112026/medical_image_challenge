@@ -1,3 +1,4 @@
+#iLightgbm en xgboost toevoegen voor
 import pandas as pd
 import lightgbm as lgb
 import xgboost as xgb
@@ -31,6 +32,7 @@ def train_lgbm(X_train, y_train, X_val, y_val, seed=42):
     """Train een LightGBM-model en geef (model, validatie-kansen) terug."""
     model = lgb.LGBMClassifier(
         objective="binary",
+        metric="auc",
         n_estimators=500,
         learning_rate=0.03,
         num_leaves=31,
@@ -55,7 +57,7 @@ def train_xgb(X_train, y_train, X_val, y_val, seed=42):
 
     model = xgb.XGBClassifier(
         objective="binary:logistic",
-        eval_metric="logloss",
+        eval_metric="auc",
         tree_method="hist",
         n_estimators=500,
         learning_rate=0.03,
@@ -89,6 +91,24 @@ def rank_blend(probs_list, weights=None):
     total = sum(w * pd.Series(p).rank(pct=True).to_numpy() for w, p in zip(weights, probs_list))
     return total / sum(weights)
 
+def add_patient_features(df, base_cols):
+    """Voeg 'ugly duckling'-kenmerken per patiënt toe (afwijking t.o.v. andere vlekken van dezelfde patiënt)."""
+    if "patient_id" not in df.columns:
+        return df
+
+    grouped = df.groupby("patient_id")
+    new_cols = {"patient_lesion_count": grouped["isic_id"].transform("count")}
+    num_cols = [c for c in base_cols if pd.api.types.is_numeric_dtype(df[c])]
+
+    for col in num_cols:
+        mean = grouped[col].transform("mean")
+        std = grouped[col].transform("std").fillna(0)
+        new_cols[f"{col}_patient_z"] = (df[col] - mean) / (std + 1e-5)
+
+    return pd.concat([df, pd.DataFrame(new_cols, index=df.index)], axis=1)
+
+
+
 
 def main():
     parser = argparse.ArgumentParser(description="LightGBM + XGBoost op ISIC-metadata")
@@ -101,7 +121,12 @@ def main():
     test_meta = read_metadata(args.data_dir / "test-metadata.csv", training=False)
     train_df, val_df = split_metadata(train_meta, seed=args.seed)
 
-    cols = get_feature_columns(train_df, test_meta)
+    base_cols = get_feature_columns(train_df, test_meta)
+    train_df = add_patient_features(train_df, base_cols)
+    val_df = add_patient_features(val_df, base_cols)
+    test_meta = add_patient_features(test_meta, base_cols)
+    cols = base_cols + [c for c in train_df.columns if c.endswith("_patient_z") or c == "patient_lesion_count"]
+    
     X_train, X_val = prepare_features(train_df, val_df, cols)
     y_train, y_val = train_df["target"], val_df["target"]
 
