@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 from dataset import read_metadata, build_transforms, ISICDataset
 from model import SkinLesionClassifier, predict
 from metrics import partial_auc
-
+from calibration import apply_calibrator, load_calibrator
 
 
 
@@ -106,6 +106,9 @@ def run_prediction(args):
     model.to(device)
 
     ids, probs = predict(model, loader, device, use_tta=True)            # 4
+    if args.calibration is not None:
+        probs = apply_calibrator(probs, load_calibrator(args.calibration))
+        print(f"kansen gecalibreerd met {args.calibration}")
 
     out = Path(args.output_dir)    # 5
     out.mkdir(parents=True, exist_ok=True)
@@ -145,7 +148,7 @@ if __name__ == "__main__":
   parser.add_argument("--lr", type=float, default=1e-4)
   parser.add_argument("--neg-ratio", type=int, default=20)
   parser.add_argument("--pos-weight", type=float, default=5.0)
-
+  parser.add_argument("--calibration", type=Path, default=None)
 
   args = parser.parse_args()
 
